@@ -873,12 +873,20 @@ mwan3_set_user_iptables_rule()
 		fi
 	done
 
+	if [ "$ipv" = "ipv4" ]; then
+		[ "$src_ip" = "0.0.0.0/0" ] && unset src_ip
+		[ "$dest_ip" = "0.0.0.0/0" ] && unset dest_ip
+	else
+		[ "$src_ip" = "::/0" ] && unset src_ip
+		[ "$dest_ip" = "::/0" ] && unset dest_ip
+	fi
+
 	[ -n "$src_ip" ] && {
-		mwan3_set_ipset "$ipv" "mwan3_rule_${ipv}_${rule}_src" "$src_ip"
+		mwan3_set_ipset "$ipv" "mwan3_r${ipv#ipv}_${rule}_src" "$src_ip"
 	}
 
 	[ -n "$dest_ip" ] && {
-		mwan3_set_ipset "$ipv" "mwan3_rule_${ipv}_${rule}_dst" "$dest_ip"
+		mwan3_set_ipset "$ipv" "mwan3_r${ipv#ipv}_${rule}_dst" "$dest_ip"
 	}
 
 	if [ -n "$src_iface" ]; then
@@ -961,10 +969,9 @@ mwan3_set_user_iptables_rule()
 		if [ "$proto" == 'tcp+udp' ]; then
 			mwan3_push_update -A mwan3_rules \
 				  -p tcp \
-				  ${src_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_src src} \
+				  ${src_ip:+ -m set --match-set mwan3_r${ipv#ipv}_${rule}_src src} \
 				  ${src_dev:+-i} $src_dev \
-				  ${dest_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_dst dst} \
-				  ${dest_ip:+-d} $dest_ip \
+				  ${dest_ip:+ -m set --match-set mwan3_r${ipv#ipv}_${rule}_dst dst} \
 				  $ipset \
 				  ${src_port:+-m} ${src_port:+multiport} ${src_port:+--sports} $src_port \
 				  ${dest_port:+-m} ${dest_port:+multiport} ${dest_port:+--dports} $dest_port \
@@ -974,9 +981,9 @@ mwan3_set_user_iptables_rule()
 
 			mwan3_push_update -A mwan3_rules \
 				  -p udp \
-				  ${src_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_src src} \
+				  ${src_ip:+ -m set --match-set mwan3_r${ipv#ipv}_${rule}_src src} \
 				  ${src_dev:+-i} $src_dev \
-				  ${dest_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_dst dst} \
+				  ${dest_ip:+ -m set --match-set mwan3_r${ipv#ipv}_${rule}_dst dst} \
 				  $ipset \
 				  ${src_port:+-m} ${src_port:+multiport} ${src_port:+--sports} $src_port \
 				  ${dest_port:+-m} ${dest_port:+multiport} ${dest_port:+--dports} $dest_port \
@@ -986,9 +993,9 @@ mwan3_set_user_iptables_rule()
 		else
 			mwan3_push_update -A mwan3_rules \
 				  -p "$proto" \
-				  ${src_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_src src} \
+				  ${src_ip:+ -m set --match-set mwan3_r${ipv#ipv}_${rule}_src src} \
 				  ${src_dev:+-i} $src_dev \
-				  ${dest_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_dst dst} \
+				  ${dest_ip:+ -m set --match-set mwan3_r${ipv#ipv}_${rule}_dst dst} \
 				  $ipset \
 				  ${src_port:+-m} ${src_port:+multiport} ${src_port:+--sports} $src_port \
 				  ${dest_port:+-m} ${dest_port:+multiport} ${dest_port:+--dports} $dest_port \
@@ -1001,9 +1008,9 @@ mwan3_set_user_iptables_rule()
 	if [ "$proto" == 'tcp+udp' ]; then
 		mwan3_push_update -A mwan3_rules \
 				-p tcp \
-				${src_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_src src} \
+				${src_ip:+ -m set --match-set mwan3_r${ipv#ipv}_${rule}_src src} \
 				${src_dev:+-i} $src_dev \
-				${dest_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_dst dst} \
+				${dest_ip:+ -m set --match-set mwan3_r${ipv#ipv}_${rule}_dst dst} \
 				$ipset \
 				${src_port:+-m} ${src_port:+multiport} ${src_port:+--sports} $src_port \
 				${dest_port:+-m} ${dest_port:+multiport} ${dest_port:+--dports} $dest_port \
@@ -1012,9 +1019,9 @@ mwan3_set_user_iptables_rule()
 
 		mwan3_push_update -A mwan3_rules \
 				-p udp \
-				${src_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_src src} \
+				${src_ip:+ -m set --match-set mwan3_r${ipv#ipv}_${rule}_src src} \
 				${src_dev:+-i} $src_dev \
-				${dest_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_dst dst} \
+				${dest_ip:+ -m set --match-set mwan3_r${ipv#ipv}_${rule}_dst dst} \
 				$ipset \
 				${src_port:+-m} ${src_port:+multiport} ${src_port:+--sports} $src_port \
 				${dest_port:+-m} ${dest_port:+multiport} ${dest_port:+--dports} $dest_port \
@@ -1023,9 +1030,9 @@ mwan3_set_user_iptables_rule()
 	else
 		mwan3_push_update -A mwan3_rules \
 				-p "$proto" \
-				${src_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_src src} \
+				${src_ip:+ -m set --match-set mwan3_r${ipv#ipv}_${rule}_src src} \
 				${src_dev:+-i} $src_dev \
-				${dest_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_dst dst} \
+				${dest_ip:+ -m set --match-set mwan3_r${ipv#ipv}_${rule}_dst dst} \
 				$ipset \
 				${src_port:+-m} ${src_port:+multiport} ${src_port:+--sports} $src_port \
 				${dest_port:+-m} ${dest_port:+multiport} ${dest_port:+--dports} $dest_port \
