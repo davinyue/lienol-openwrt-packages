@@ -53,7 +53,7 @@ validate_vsftpd_section() {
 		'userlist_deny:bool' \
 		'userlist_file:file' \
 		'xferlog_enable:bool' \
-		'xferlog_file:file' \
+		'xferlog_file:string' \
 		'xferlog_std_format:bool' \
 		'ssl_enable:bool' \
 		'allow_anon_ssl:bool' \
@@ -111,7 +111,7 @@ setup_vsftpd() {
 	[ -n "$rsa_cert_file" ] && write_conf "rsa_cert_file" "$rsa_cert_file"
 	[ -n "$rsa_private_key_file" ] && write_conf "rsa_private_key_file" "$rsa_private_key_file"
 	[ -n "$userlist_file" ] && write_conf "userlist_file" "$userlist_file"
-	[ -n "$xferlog_file" ] && write_conf "xferlog_file" "$xferlog_file"
+	[ -n "$xferlog_file" ] && { mkdir -p "$(dirname "$xferlog_file")"; write_conf "xferlog_file" "$xferlog_file"; }
 
 	if [ -n "$secure_chroot_dir" ] && [ "$secure_chroot_dir" != "$DEFAULT_SECURE_CHROOT" ]; then
 		# remove the DEFAULT_SECURE_CHROOT directory
