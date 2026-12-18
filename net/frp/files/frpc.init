@@ -81,7 +81,7 @@ start_service() {
 	procd_set_param stderr $stderr
 	[ -n "$user" ] && procd_set_param user "$user"
 	[ -n "$group" ] && procd_set_param group "$group"
-	[ $respawn -eq 1 ] && procd_set_param respawn
+	[ $respawn -eq 1 ] && procd_set_param respawn 3600 10 0
 	[ -n "$env" ] && config_list_foreach "$init_cfg" env "procd_append_param env"
 	procd_close_instance
 }
