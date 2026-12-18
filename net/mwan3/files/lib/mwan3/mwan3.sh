@@ -782,15 +782,41 @@ mwan3_set_sticky_ipset()
 	error=$(echo "$update" | $IPS restore 2>&1) || LOG error "set_sticky_ipset (${rule}): $error"
 }
 
+mwan3_set_ipset()
+{
+	local ipv="$1"
+	local name="$2"
+	local ips="$3"
+
+	local error
+	local update=""
+
+	if [ "$ipv" = "ipv4" ]; then
+		mwan3_push_update -! create "$name" hash:net
+	else
+		mwan3_push_update -! create "$name" hash:net family inet6
+	fi
+	mwan3_push_update flush $name
+
+	local ipaddr
+	for ipaddr in $ips; do
+		mwan3_push_update -! add $name "$ipaddr"
+	done
+
+	echo "$update" > "${MWAN3_STATUS_IPTABLES_LOG_DIR}/ipset-set_${name}.dump"
+	error=$(echo "$update" | $IPS restore 2>&1) || LOG error "set_ipset (${name}): $error"
+}
+
 mwan3_set_user_iptables_rule()
 {
 	local ipset family proto policy src_ip src_port src_iface src_dev
-	local sticky dest_ip dest_port use_policy timeout policy
+	local enabled sticky dest_ip dest_port use_policy timeout policy
 	local global_logging rule_logging loglevel rule_policy rule ipv
 
 	rule="$1"
 	ipv="$2"
 	rule_policy=0
+	config_get enabled "$1" enabled 1
 	config_get sticky "$1" sticky 0
 	config_get timeout "$1" timeout 600
 	config_get ipset "$1" ipset
@@ -806,17 +832,54 @@ mwan3_set_user_iptables_rule()
 	config_get global_logging globals logging 0
 	config_get loglevel globals loglevel notice
 
+	[ "$enabled" -ne 1 ] && return
 	[ "$ipv" = "ipv6" ] && [ $NO_IPV6 -ne 0 ] && return
 	[ "$family" = "ipv4" ] && [ "$ipv" = "ipv6" ] && return
 	[ "$family" = "ipv6" ] && [ "$ipv" = "ipv4" ] && return
 
-	for ipaddr in "$src_ip" "$dest_ip"; do
+	[ "$src_iface" == "loopback" ] && {
+		# Traffic cannot be matched via the source interface; this is resolved by using the local IP address instead.
+		[ "$ipv" = "ipv4" ] && src_ip=$(ip -o -4 addr show scope global | awk '{print $4}' | cut -d/ -f1)
+		[ "$ipv" = "ipv6" ] && src_ip=$(ip -o -6 addr show scope global | awk '{print $4}' | cut -d/ -f1)
+		unset src_iface
+	}
+
+	# Check Source IP has range?
+	local src_ip2
+	local src_ip_range
+	for ipaddr in $src_ip; do
+		[ -n "$ipaddr" ] && {
+			if [ -n "$(echo $ipaddr | grep -E '^[^/]+-[^/]+$')" ]; then
+				[ -z "${src_ip_range}" ] && src_ip_range="${ipaddr}" || src_ip_range="${src_ip_range} ${ipaddr}"
+			else
+				[ -z "${src_ip2}" ] && src_ip2="${ipaddr}" || src_ip2="${src_ip2} ${ipaddr}"
+			fi
+		}
+	done
+
+	for ipaddr in $src_ip; do
 		if [ -n "$ipaddr" ] && { { [ "$ipv" = "ipv4" ] && echo "$ipaddr" | grep -qE "$IPv6_REGEX"; } ||
 						 { [ "$ipv" = "ipv6" ] && echo "$ipaddr" | grep -qE $IPv4_REGEX; } }; then
 			LOG warn "invalid $ipv address $ipaddr specified for rule $rule"
 			return
 		fi
 	done
+
+	for ipaddr in $dest_ip; do
+		if [ -n "$ipaddr" ] && { { [ "$ipv" = "ipv4" ] && echo "$ipaddr" | grep -qE "$IPv6_REGEX"; } ||
+						 { [ "$ipv" = "ipv6" ] && echo "$ipaddr" | grep -qE $IPv4_REGEX; } }; then
+			LOG warn "invalid $ipv address $ipaddr specified for rule $rule"
+			return
+		fi
+	done
+
+	[ -n "$src_ip" ] && {
+		mwan3_set_ipset "$ipv" "mwan3_rule_${ipv}_${rule}_src" "$src_ip"
+	}
+
+	[ -n "$dest_ip" ] && {
+		mwan3_set_ipset "$ipv" "mwan3_rule_${ipv}_${rule}_dst" "$dest_ip"
+	}
 
 	if [ -n "$src_iface" ]; then
 		network_get_device src_dev "$src_iface"
@@ -831,7 +894,7 @@ mwan3_set_user_iptables_rule()
 	[ -z "$ipset" ] && unset ipset
 	[ -z "$src_port" ] && unset src_port
 	[ -z "$dest_port" ] && unset dest_port
-	if [ "$proto" != 'tcp' ] && [ "$proto" != 'udp' ]; then
+	if [ "$proto" != 'tcp' ] && [ "$proto" != 'udp' ] && [ "$proto" != 'tcp+udp' ]; then
 		[ -n "$src_port" ] && {
 			LOG warn "src_port set to '$src_port' but proto set to '$proto' not tcp or udp. src_port will be ignored"
 		}
@@ -893,11 +956,14 @@ mwan3_set_user_iptables_rule()
 				  -j SET --add-set "mwan3_rule_${ipv}_${rule}" src,src
 		policy="mwan3_rule_$1"
 	fi
+
 	if [ "$global_logging" = "1" ] && [ "$rule_logging" = "1" ]; then
-		mwan3_push_update -A mwan3_rules \
-				  -p "$proto" \
-				  ${src_ip:+-s} $src_ip \
+		if [ "$proto" == 'tcp+udp' ]; then
+			mwan3_push_update -A mwan3_rules \
+				  -p tcp \
+				  ${src_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_src src} \
 				  ${src_dev:+-i} $src_dev \
+				  ${dest_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_dst dst} \
 				  ${dest_ip:+-d} $dest_ip \
 				  $ipset \
 				  ${src_port:+-m} ${src_port:+multiport} ${src_port:+--sports} $src_port \
@@ -905,18 +971,67 @@ mwan3_set_user_iptables_rule()
 				  -m mark --mark 0/$MMX_MASK \
 				  -m comment --comment "$1" \
 				  -j LOG --log-level "$loglevel" --log-prefix "MWAN3($1)"
+
+			mwan3_push_update -A mwan3_rules \
+				  -p udp \
+				  ${src_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_src src} \
+				  ${src_dev:+-i} $src_dev \
+				  ${dest_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_dst dst} \
+				  $ipset \
+				  ${src_port:+-m} ${src_port:+multiport} ${src_port:+--sports} $src_port \
+				  ${dest_port:+-m} ${dest_port:+multiport} ${dest_port:+--dports} $dest_port \
+				  -m mark --mark 0/$MMX_MASK \
+				  -m comment --comment "$1" \
+				  -j LOG --log-level "$loglevel" --log-prefix "MWAN3($1)"
+		else
+			mwan3_push_update -A mwan3_rules \
+				  -p "$proto" \
+				  ${src_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_src src} \
+				  ${src_dev:+-i} $src_dev \
+				  ${dest_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_dst dst} \
+				  $ipset \
+				  ${src_port:+-m} ${src_port:+multiport} ${src_port:+--sports} $src_port \
+				  ${dest_port:+-m} ${dest_port:+multiport} ${dest_port:+--dports} $dest_port \
+				  -m mark --mark 0/$MMX_MASK \
+				  -m comment --comment "$1" \
+				  -j LOG --log-level "$loglevel" --log-prefix "MWAN3($1)"
+		fi
 	fi
 
-	mwan3_push_update -A mwan3_rules \
-			  -p "$proto" \
-			  ${src_ip:+-s} $src_ip \
-			  ${src_dev:+-i} $src_dev \
-			  ${dest_ip:+-d} $dest_ip \
-			  $ipset \
-			  ${src_port:+-m} ${src_port:+multiport} ${src_port:+--sports} $src_port \
-			  ${dest_port:+-m} ${dest_port:+multiport} ${dest_port:+--dports} $dest_port \
-			  -m mark --mark 0/$MMX_MASK \
-			  -j $policy
+	if [ "$proto" == 'tcp+udp' ]; then
+		mwan3_push_update -A mwan3_rules \
+				-p tcp \
+				${src_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_src src} \
+				${src_dev:+-i} $src_dev \
+				${dest_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_dst dst} \
+				$ipset \
+				${src_port:+-m} ${src_port:+multiport} ${src_port:+--sports} $src_port \
+				${dest_port:+-m} ${dest_port:+multiport} ${dest_port:+--dports} $dest_port \
+				-m mark --mark 0/$MMX_MASK \
+				-j $policy
+
+		mwan3_push_update -A mwan3_rules \
+				-p udp \
+				${src_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_src src} \
+				${src_dev:+-i} $src_dev \
+				${dest_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_dst dst} \
+				$ipset \
+				${src_port:+-m} ${src_port:+multiport} ${src_port:+--sports} $src_port \
+				${dest_port:+-m} ${dest_port:+multiport} ${dest_port:+--dports} $dest_port \
+				-m mark --mark 0/$MMX_MASK \
+				-j $policy
+	else
+		mwan3_push_update -A mwan3_rules \
+				-p "$proto" \
+				${src_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_src src} \
+				${src_dev:+-i} $src_dev \
+				${dest_ip:+ -m set --match-set mwan3_rule_${ipv}_${rule}_dst dst} \
+				$ipset \
+				${src_port:+-m} ${src_port:+multiport} ${src_port:+--sports} $src_port \
+				${dest_port:+-m} ${dest_port:+multiport} ${dest_port:+--dports} $dest_port \
+				-m mark --mark 0/$MMX_MASK \
+				-j $policy
+	fi
 
 }
 
