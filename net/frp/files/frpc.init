@@ -46,8 +46,11 @@ start_service() {
 	local init_cfg=" "
 	local conf_file="/var/etc/$NAME.ini"
 
-	> "$conf_file"
-	config_load "$NAME"
+	# The generated INI may contain authentication tokens.
+	mkdir -p /var/etc || return 1
+	(umask 077; : > "$conf_file") || return 1
+	chmod 600 "$conf_file" || return 1
+	config_load "$NAME" || return 1
 
 	local stdout stderr user group respawn env conf_inc
 	uci_validate_section "$NAME" init "$init_cfg" \
@@ -66,6 +69,10 @@ start_service() {
 	}
 
 	[ -n "$conf_inc" ] && config_list_foreach "$init_cfg" conf_inc cat >> "$conf_file"
+
+	if [ -n "$user" ]; then
+		chown "$user${group:+:$group}" "$conf_file" || return 1
+	fi
 
 	procd_open_instance
 	procd_set_param command "$PROG" -c "$conf_file"

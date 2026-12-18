@@ -1,0 +1,10 @@
+#!/bin/sh
+
+# Do not expose the unauthenticated sample listener on first boot.
+if [ -z "$(uci -q get frps.common.token)" ] && \
+   [ -z "$(uci -q get frps.@init[0].conf_inc)" ] && \
+   [ -z "$(uci -q get frps.common._)" ]; then
+	/etc/init.d/frps disable
+fi
+
+exit 0
